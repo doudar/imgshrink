@@ -9,16 +9,26 @@ class ImageShrinkerApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Image Shrinker")
-        self.root.geometry("600x500")
+        self.root.geometry("600x550")
 
         # Configuration Variables
         self.folder_path = tk.StringVar()
         self.max_size_kb = tk.IntVar(value=50)
+        self.in_place = tk.BooleanVar(value=True)
+        self.append_text = tk.StringVar(value="_shrunk")
+        self.recursive = tk.BooleanVar(value=True)
         self.is_processing = False
 
         self.setup_ui()
 
     def setup_ui(self):
+        tk.Label(
+            self.root,
+            text="Shrink images to a target file size by overwriting originals or saving resized copies.",
+            wraplength=560,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, padx=10, pady=(10, 0))
+
         # Folder Selection
         frame_folder = tk.Frame(self.root, pady=10)
         frame_folder.pack(fill=tk.X, padx=10)
@@ -34,6 +44,43 @@ class ImageShrinkerApp:
         tk.Label(frame_settings, text="Max File Size (KB):").pack(side=tk.LEFT)
         tk.Entry(frame_settings, textvariable=self.max_size_kb, width=10).pack(side=tk.LEFT, padx=5)
 
+        # Output Settings
+        frame_output = tk.Frame(self.root, pady=5)
+        frame_output.pack(fill=tk.X, padx=10)
+
+        tk.Checkbutton(
+            frame_output,
+            text="Overwrite originals",
+            variable=self.in_place,
+            command=self.toggle_append_field,
+        ).pack(side=tk.LEFT)
+
+        tk.Label(frame_output, text="Append when saving copies:").pack(side=tk.LEFT, padx=(15, 5))
+        self.append_entry = tk.Entry(frame_output, textvariable=self.append_text, width=16, state=tk.DISABLED)
+        self.append_entry.pack(side=tk.LEFT)
+
+        tk.Label(
+            self.root,
+            text="Checked: resize original files. Unchecked: keep originals and save resized copies using the appended text.",
+            fg="#555555",
+            wraplength=560,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, padx=10)
+
+        # Scan Settings
+        frame_scan = tk.Frame(self.root, pady=5)
+        frame_scan.pack(fill=tk.X, padx=10)
+
+        tk.Checkbutton(frame_scan, text="Resize subfolders", variable=self.recursive).pack(side=tk.LEFT)
+
+        tk.Label(
+            self.root,
+            text="Checked: include images inside subfolders. Unchecked: only resize images directly in the selected folder.",
+            fg="#555555",
+            wraplength=560,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, padx=10)
+
         # Action (Start Button)
         self.btn_start = tk.Button(self.root, text="Start Processing", command=self.start_processing_thread, bg="#dddddd")
         self.btn_start.pack(pady=10)
@@ -47,6 +94,10 @@ class ImageShrinkerApp:
         folder = filedialog.askdirectory()
         if folder:
             self.folder_path.set(folder)
+
+    def toggle_append_field(self):
+        state = tk.DISABLED if self.in_place.get() else tk.NORMAL
+        self.append_entry.config(state=state)
 
     def log(self, message):
         self.log_area.insert(tk.END, message + "\n")
@@ -69,16 +120,28 @@ class ImageShrinkerApp:
             messagebox.showerror("Error", "Please enter a valid positive number for Max Size.")
             return
 
+        in_place = self.in_place.get()
+        append_text = self.append_text.get().strip()
+        if not in_place:
+            if not append_text:
+                messagebox.showerror("Error", "Please enter text to append when saving copies.")
+                return
+            if any(separator in append_text for separator in (os.sep, os.altsep) if separator):
+                messagebox.showerror("Error", "Append text cannot contain path separators.")
+                return
+
+        recursive = self.recursive.get()
+
         self.is_processing = True
         self.btn_start.config(state=tk.DISABLED, text="Processing...")
         self.log_area.delete('1.0', tk.END)
         
         # Start thread
-        thread = threading.Thread(target=self.process_images, args=(folder, max_kb))
+        thread = threading.Thread(target=self.process_images, args=(folder, max_kb, in_place, append_text, recursive))
         thread.daemon = True
         thread.start()
 
-    def process_images(self, folder, max_kb):
+    def process_images(self, folder, max_kb, in_place, append_text, recursive):
         target_bytes = max_kb * 1024
         supported_formats = ('.jpg', '.jpeg', '.png', '.bmp', '.webp')
         
@@ -88,21 +151,28 @@ class ImageShrinkerApp:
 
         self.log(f"Starting scan in: {folder}")
         self.log(f"Target size: {max_kb} KB")
+        self.log(f"Mode: {'overwrite originals' if in_place else 'save copies'}")
+        self.log(f"Resize subfolders: {'yes' if recursive else 'no'}")
 
-        for root_dir, dirs, files in os.walk(folder):
+        for root_dir, dirs, files in self.iter_image_folders(folder, recursive):
             for file in files:
                 if file.lower().endswith(supported_formats):
                     file_path = os.path.join(root_dir, file)
                     try:
+                        if not in_place and self.has_append_text(file_path, append_text):
+                            continue
+
                         file_size = os.path.getsize(file_path)
                         count_processed += 1
                         
                         if file_size > target_bytes:
                             self.log(f"Resizing: {file} ({file_size/1024:.1f} KB)...")
-                            if self.shrink_image(file_path, target_bytes):
+                            output_path = file_path if in_place else self.get_copy_path(file_path, append_text)
+                            if self.shrink_image(file_path, target_bytes, output_path):
                                 count_resized += 1
-                                current_size = os.path.getsize(file_path)
-                                self.log(f"  -> Done. New size: {current_size/1024:.1f} KB")
+                                current_size = os.path.getsize(output_path)
+                                relative_output = os.path.relpath(output_path, folder)
+                                self.log(f"  -> Done. Saved: {relative_output} ({current_size/1024:.1f} KB)")
                             else:
                                 self.log(f"  -> Could not reduce below target.")
                         else:
@@ -118,15 +188,38 @@ class ImageShrinkerApp:
         
         self.root.after(0, self.reset_ui)
 
+    def iter_image_folders(self, folder, recursive):
+        if recursive:
+            yield from os.walk(folder)
+        else:
+            files = next(os.walk(folder))[2]
+            yield folder, [], files
+
+    def has_append_text(self, file_path, append_text):
+        name, _ = os.path.splitext(os.path.basename(file_path))
+        return name.endswith(append_text)
+
+    def get_copy_path(self, file_path, append_text):
+        folder = os.path.dirname(file_path)
+        name, extension = os.path.splitext(os.path.basename(file_path))
+        output_path = os.path.join(folder, f"{name}{append_text}{extension}")
+        counter = 1
+
+        while os.path.exists(output_path):
+            output_path = os.path.join(folder, f"{name}{append_text}_{counter}{extension}")
+            counter += 1
+
+        return output_path
+
     def reset_ui(self):
         self.is_processing = False
         self.btn_start.config(state=tk.NORMAL, text="Start Processing")
         messagebox.showinfo("Done", "Image processing complete!")
 
-    def shrink_image(self, file_path, target_bytes):
+    def shrink_image(self, file_path, target_bytes, output_path):
         """
         Attempts to shrink the image at file_path to be under target_bytes.
-        Returns True if successful (or file was updated), False otherwise.
+        Returns True if successful, False otherwise.
         """
         try:
             img = Image.open(file_path)
@@ -203,7 +296,7 @@ class ImageShrinkerApp:
                 if size <= target_bytes:
                     # Found a valid size!
                     # Write to disk
-                    with open(file_path, "wb") as f:
+                    with open(output_path, "wb") as f:
                         f.write(buffer.getvalue())
                     return True
                 
