@@ -1,12 +1,12 @@
 # imgshrink
 
-imgshrink is a small desktop utility for scanning a folder and shrinking images until they are under a target file size. It uses a simple Tkinter interface, so you can choose a folder, set a maximum size in KB, and decide whether to overwrite originals or save resized copies.
+imgshrink is a small desktop utility for shrinking images until they are under a target file size. It uses a simple Tkinter interface, so you can choose a folder or single image file, set a maximum size in KB, and decide whether to overwrite originals or save resized copies.
 
 ![Screenshot of imgshrink](Screenshot.png)
 
 ## Features
 
-- Scans the selected folder, with optional recursive subfolder scanning.
+- Scans the selected folder, with optional recursive subfolder scanning, or processes one selected image file.
 - Supports common image formats: JPG, JPEG, PNG, BMP, and WebP.
 - Shrinks images in place by default, or saves resized copies with custom appended text.
 - Preserves common EXIF orientation for phone photos before saving.
@@ -51,13 +51,14 @@ py image_shrinker.py
 
 Then:
 
-1. Click **Browse** and choose the folder you want to process.
-2. Enter the maximum file size in KB.
-3. Leave **Overwrite originals** checked to shrink files in place, or uncheck it to save resized copies.
-4. If saving copies, enter the text to append to each resized file name. The default is `_shrunk`, so `photo.jpg` becomes `photo_shrunk.jpg`.
-5. Leave **Resize subfolders** checked to process nested folders, or uncheck it to process only the selected folder.
-6. Click **Start Processing**.
-7. Review the log for scanned files, resized files, and any errors.
+1. Choose **Folder** or **Single file**.
+2. Click **Browse** and choose the folder or image file you want to process.
+3. Enter the maximum file size in KB.
+4. Leave **Overwrite originals** checked to shrink files in place, or uncheck it to save resized copies.
+5. If saving copies, enter the text to append to each resized file name. The default is `_shrunk`, so `photo.jpg` becomes `photo_shrunk.jpg`.
+6. For folder processing, leave **Resize subfolders** checked to process nested folders, or uncheck it to process only the selected folder.
+7. Click **Start Processing**.
+8. Review the log for scanned files, resized files, and any errors.
 
 ## Important Notes
 

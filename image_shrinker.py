@@ -12,12 +12,14 @@ class ImageShrinkerApp:
         self.root.geometry("600x550")
 
         # Configuration Variables
-        self.folder_path = tk.StringVar()
+        self.target_path = tk.StringVar()
+        self.target_type = tk.StringVar(value="folder")
         self.max_size_kb = tk.IntVar(value=50)
         self.in_place = tk.BooleanVar(value=True)
         self.append_text = tk.StringVar(value="_shrunk")
         self.recursive = tk.BooleanVar(value=True)
         self.is_processing = False
+        self.supported_formats = ('.jpg', '.jpeg', '.png', '.bmp', '.webp')
 
         self.setup_ui()
 
@@ -29,13 +31,33 @@ class ImageShrinkerApp:
             justify=tk.LEFT,
         ).pack(anchor=tk.W, padx=10, pady=(10, 0))
 
-        # Folder Selection
+        # Target Selection
+        frame_target_type = tk.Frame(self.root)
+        frame_target_type.pack(fill=tk.X, padx=10, pady=(10, 0))
+
+        tk.Label(frame_target_type, text="Target Type:").pack(side=tk.LEFT)
+        tk.Radiobutton(
+            frame_target_type,
+            text="Folder",
+            variable=self.target_type,
+            value="folder",
+            command=self.on_target_type_change,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        tk.Radiobutton(
+            frame_target_type,
+            text="Single file",
+            variable=self.target_type,
+            value="file",
+            command=self.on_target_type_change,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+
         frame_folder = tk.Frame(self.root, pady=10)
         frame_folder.pack(fill=tk.X, padx=10)
         
-        tk.Label(frame_folder, text="Target Folder:").pack(side=tk.LEFT)
-        tk.Entry(frame_folder, textvariable=self.folder_path, width=40).pack(side=tk.LEFT, padx=5)
-        tk.Button(frame_folder, text="Browse", command=self.browse_folder).pack(side=tk.LEFT)
+        self.target_label = tk.Label(frame_folder, text="Target Folder:")
+        self.target_label.pack(side=tk.LEFT)
+        tk.Entry(frame_folder, textvariable=self.target_path, width=40).pack(side=tk.LEFT, padx=5)
+        tk.Button(frame_folder, text="Browse", command=self.browse_target).pack(side=tk.LEFT)
 
         # Settings
         frame_settings = tk.Frame(self.root, pady=10)
@@ -71,7 +93,8 @@ class ImageShrinkerApp:
         frame_scan = tk.Frame(self.root, pady=5)
         frame_scan.pack(fill=tk.X, padx=10)
 
-        tk.Checkbutton(frame_scan, text="Resize subfolders", variable=self.recursive).pack(side=tk.LEFT)
+        self.recursive_checkbutton = tk.Checkbutton(frame_scan, text="Resize subfolders", variable=self.recursive)
+        self.recursive_checkbutton.pack(side=tk.LEFT)
 
         tk.Label(
             self.root,
@@ -90,10 +113,26 @@ class ImageShrinkerApp:
         self.log_area = scrolledtext.ScrolledText(self.root, height=15)
         self.log_area.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
 
-    def browse_folder(self):
-        folder = filedialog.askdirectory()
-        if folder:
-            self.folder_path.set(folder)
+    def browse_target(self):
+        if self.target_type.get() == "file":
+            file_path = filedialog.askopenfilename(
+                filetypes=[
+                    ("Image files", "*.jpg *.jpeg *.png *.bmp *.webp"),
+                    ("All files", "*.*"),
+                ]
+            )
+            if file_path:
+                self.target_path.set(file_path)
+        else:
+            folder = filedialog.askdirectory()
+            if folder:
+                self.target_path.set(folder)
+
+    def on_target_type_change(self):
+        is_file = self.target_type.get() == "file"
+        self.target_path.set("")
+        self.target_label.config(text="Target File:" if is_file else "Target Folder:")
+        self.recursive_checkbutton.config(state=tk.DISABLED if is_file else tk.NORMAL)
 
     def toggle_append_field(self):
         state = tk.DISABLED if self.in_place.get() else tk.NORMAL
@@ -107,8 +146,17 @@ class ImageShrinkerApp:
         if self.is_processing:
             return
         
-        folder = self.folder_path.get()
-        if not folder or not os.path.isdir(folder):
+        target_path = self.target_path.get()
+        target_type = self.target_type.get()
+
+        if target_type == "file":
+            if not target_path or not os.path.isfile(target_path):
+                messagebox.showerror("Error", "Please select a valid image file.")
+                return
+            if not target_path.lower().endswith(self.supported_formats):
+                messagebox.showerror("Error", "Please select a supported image file.")
+                return
+        elif not target_path or not os.path.isdir(target_path):
             messagebox.showerror("Error", "Please select a valid folder.")
             return
 
@@ -137,56 +185,80 @@ class ImageShrinkerApp:
         self.log_area.delete('1.0', tk.END)
         
         # Start thread
-        thread = threading.Thread(target=self.process_images, args=(folder, max_kb, in_place, append_text, recursive))
+        thread = threading.Thread(target=self.process_images, args=(target_path, target_type, max_kb, in_place, append_text, recursive))
         thread.daemon = True
         thread.start()
 
-    def process_images(self, folder, max_kb, in_place, append_text, recursive):
+    def process_images(self, target_path, target_type, max_kb, in_place, append_text, recursive):
         target_bytes = max_kb * 1024
-        supported_formats = ('.jpg', '.jpeg', '.png', '.bmp', '.webp')
         
         count_processed = 0
         count_resized = 0
         count_errors = 0
 
-        self.log(f"Starting scan in: {folder}")
+        self.log(f"Starting scan in: {target_path}")
         self.log(f"Target size: {max_kb} KB")
         self.log(f"Mode: {'overwrite originals' if in_place else 'save copies'}")
-        self.log(f"Resize subfolders: {'yes' if recursive else 'no'}")
 
-        for root_dir, dirs, files in self.iter_image_folders(folder, recursive):
-            for file in files:
-                if file.lower().endswith(supported_formats):
-                    file_path = os.path.join(root_dir, file)
-                    try:
-                        if not in_place and self.has_append_text(file_path, append_text):
-                            continue
+        if target_type == "file":
+            count_processed, count_resized, count_errors = self.process_image_file(
+                target_path,
+                os.path.dirname(target_path),
+                target_bytes,
+                in_place,
+                append_text,
+            )
+        else:
+            self.log(f"Resize subfolders: {'yes' if recursive else 'no'}")
 
-                        file_size = os.path.getsize(file_path)
-                        count_processed += 1
-                        
-                        if file_size > target_bytes:
-                            self.log(f"Resizing: {file} ({file_size/1024:.1f} KB)...")
-                            output_path = file_path if in_place else self.get_copy_path(file_path, append_text)
-                            if self.shrink_image(file_path, target_bytes, output_path):
-                                count_resized += 1
-                                current_size = os.path.getsize(output_path)
-                                relative_output = os.path.relpath(output_path, folder)
-                                self.log(f"  -> Done. Saved: {relative_output} ({current_size/1024:.1f} KB)")
-                            else:
-                                self.log(f"  -> Could not reduce below target.")
-                        else:
-                            # self.log(f"Skipping: {file} (Already under limit)")
-                            pass
-                            
-                    except Exception as e:
-                        count_errors += 1
-                        self.log(f"Error processing {file}: {str(e)}")
+            for root_dir, dirs, files in self.iter_image_folders(target_path, recursive):
+                for file in files:
+                    if file.lower().endswith(self.supported_formats):
+                        file_path = os.path.join(root_dir, file)
+                        processed, resized, errors = self.process_image_file(
+                            file_path,
+                            target_path,
+                            target_bytes,
+                            in_place,
+                            append_text,
+                            skip_appended_copies=True,
+                        )
+                        count_processed += processed
+                        count_resized += resized
+                        count_errors += errors
 
         self.log("-" * 30)
         self.log(f"Completed.\nScanned: {count_processed}\nResized: {count_resized}\nErrors: {count_errors}")
         
         self.root.after(0, self.reset_ui)
+
+    def process_image_file(self, file_path, base_folder, target_bytes, in_place, append_text, skip_appended_copies=False):
+        file_name = os.path.basename(file_path)
+
+        try:
+            if skip_appended_copies and not in_place and self.has_append_text(file_path, append_text):
+                return 0, 0, 0
+
+            file_size = os.path.getsize(file_path)
+            count_processed = 1
+            count_resized = 0
+            
+            if file_size > target_bytes:
+                self.log(f"Resizing: {file_name} ({file_size/1024:.1f} KB)...")
+                output_path = file_path if in_place else self.get_copy_path(file_path, append_text)
+                if self.shrink_image(file_path, target_bytes, output_path):
+                    count_resized = 1
+                    current_size = os.path.getsize(output_path)
+                    relative_output = os.path.relpath(output_path, base_folder)
+                    self.log(f"  -> Done. Saved: {relative_output} ({current_size/1024:.1f} KB)")
+                else:
+                    self.log(f"  -> Could not reduce below target.")
+
+            return count_processed, count_resized, 0
+                            
+        except Exception as e:
+            self.log(f"Error processing {file_name}: {str(e)}")
+            return 0, 0, 1
 
     def iter_image_folders(self, folder, recursive):
         if recursive:
